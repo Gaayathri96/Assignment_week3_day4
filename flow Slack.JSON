@@ -1,0 +1,182 @@
+{
+  "name": "Slack Recipe → Ingredients List (AI)",
+  "nodes": [
+    {
+      "id": "a1f0c001-0000-4000-8000-000000000001",
+      "name": "Slack Trigger",
+      "webhookId": "5b0e6c1e-7d1a-4c55-9a8e-2f6f0b9a1c01",
+      "type": "n8n-nodes-base.slackTrigger",
+      "typeVersion": 1,
+      "position": [0, 0],
+      "parameters": {
+        "trigger": ["message"],
+        "channelId": {
+          "__rl": true,
+          "value": "C0CPZFALFC2",
+          "mode": "list",
+          "cachedResultName": "n8n-automation"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1f0c001-0000-4000-8000-000000000002",
+      "name": "Ignore Bot Messages",
+      "notes": "Stops the workflow from replying to its own messages (otherwise it would loop forever).",
+      "type": "n8n-nodes-base.filter",
+      "typeVersion": 2.2,
+      "position": [224, 0],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c1",
+              "leftValue": "={{ $json.bot_id }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "empty", "singleValue": true }
+            },
+            {
+              "id": "c2",
+              "leftValue": "={{ $json.subtype }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "empty", "singleValue": true }
+            },
+            {
+              "id": "c3",
+              "leftValue": "={{ ($json.text || '').trim() }}",
+              "rightValue": "",
+              "operator": { "type": "string", "operation": "notEmpty", "singleValue": true }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1f0c001-0000-4000-8000-000000000003",
+      "name": "Edit Fields",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [448, 0],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "f1",
+              "name": "recipeName",
+              "value": "={{ $json.text.replace(/<@[^>]+>/g, '').replace(/[*_~`]/g, '').trim() }}",
+              "type": "string"
+            },
+            {
+              "id": "f2",
+              "name": "channelId",
+              "value": "={{ $json.channel }}",
+              "type": "string"
+            },
+            {
+              "id": "f3",
+              "name": "threadTs",
+              "value": "={{ $json.ts }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "a1f0c001-0000-4000-8000-000000000004",
+      "name": "Basic LLM Chain",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [656, 0],
+      "parameters": {
+        "promptType": "define",
+        "text": "=Recipe: {{ $json.recipeName }}",
+        "messages": {
+          "messageValues": [
+            {
+              "message": "You are a helpful cooking assistant. The user gives you the name of a recipe. List every product and ingredient needed to make it, for about 4 servings.\n\nRules:\n- Output ONLY the list, no intro or outro sentences.\n- Group under these headings, each on its own line ending with a colon: Ingredients:, Spices & Seasonings:, Equipment:\n- One item per line, starting with \"- \", with a quantity where it makes sense (e.g. \"- 2 cups basmati rice\").\n- If the text is not a recipe or dish name, reply with exactly: NOT_A_RECIPE"
+            }
+          ]
+        },
+        "batching": {}
+      }
+    },
+    {
+      "id": "a1f0c001-0000-4000-8000-000000000005",
+      "name": "OpenAI Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.2,
+      "position": [656, 224],
+      "parameters": {
+        "model": { "__rl": true, "mode": "list", "value": "gpt-4o-mini" },
+        "options": { "temperature": 0.3 }
+      }
+    },
+    {
+      "id": "a1f0c001-0000-4000-8000-000000000006",
+      "name": "Format for Slack",
+      "notes": "Why Code: turns the LLM's plain-text list into Slack mrkdwn (bold headings, bullet points) and handles the NOT_A_RECIPE case in one step.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [960, 0],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const fields = $('Edit Fields').item.json;\nconst raw = ($json.text || '').trim();\n\nlet message;\nif (!raw || raw.includes('NOT_A_RECIPE')) {\n  message = `:thinking_face: I couldn't recognise *${fields.recipeName}* as a recipe. Try typing a dish name, e.g. \\`chicken biryani\\` or \\`pancakes\\`.`;\n} else {\n  const lines = raw\n    .split('\\n')\n    .map(l => l.replace(/\\*\\*/g, '').trim())\n    .filter(Boolean)\n    .map(l => {\n      if (/^#+\\s*/.test(l) || /:$/.test(l)) {\n        // Heading -> bold\n        return `\\n*${l.replace(/^#+\\s*/, '')}*`;\n      }\n      // Bullet -> Slack bullet\n      return '• ' + l.replace(/^[-*•]\\s*/, '');\n    });\n  message = `:shopping_trolley: *Shopping list for ${fields.recipeName}*\\n${lines.join('\\n')}`;\n}\n\nreturn {\n  json: {\n    channelId: fields.channelId,\n    threadTs: fields.threadTs,\n    message\n  }\n};"
+      }
+    },
+    {
+      "id": "a1f0c001-0000-4000-8000-000000000007",
+      "name": "Send Message",
+      "webhookId": "71181c32-0138-4f4c-a445-308e12178dce",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.3,
+      "position": [1184, 0],
+      "parameters": {
+        "select": "channel",
+        "channelId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "={{ $json.channelId }}"
+        },
+        "text": "={{ $json.message }}",
+        "otherOptions": { "includeLinkToWorkflow": false }
+      }
+    }
+  ],
+  "connections": {
+    "Slack Trigger": {
+      "main": [[{ "node": "Ignore Bot Messages", "type": "main", "index": 0 }]]
+    },
+    "Ignore Bot Messages": {
+      "main": [[{ "node": "Edit Fields", "type": "main", "index": 0 }]]
+    },
+    "Edit Fields": {
+      "main": [[{ "node": "Basic LLM Chain", "type": "main", "index": 0 }]]
+    },
+    "OpenAI Chat Model": {
+      "ai_languageModel": [[{ "node": "Basic LLM Chain", "type": "ai_languageModel", "index": 0 }]]
+    },
+    "Basic LLM Chain": {
+      "main": [[{ "node": "Format for Slack", "type": "main", "index": 0 }]]
+    },
+    "Format for Slack": {
+      "main": [[{ "node": "Send Message", "type": "main", "index": 0 }]]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "active": false,
+  "pinData": {},
+  "tags": []
+}
