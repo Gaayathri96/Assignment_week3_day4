@@ -1,0 +1,185 @@
+{
+  "name": "Google Sheet → Gmail Summary Email",
+  "nodes": [
+    {
+      "id": "c3d1a001-0000-4000-8000-000000000001",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "c3d1a001-0000-4000-8000-000000000002",
+      "name": "Get Sheet Rows",
+      "notes": "Always Output Data is on so an empty sheet still reaches the check below instead of stopping silently.",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "alwaysOutputData": true,
+      "position": [
+        224,
+        0
+      ],
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "list",
+          "value": ""
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c3d1a001-0000-4000-8000-000000000003",
+      "name": "Build Email",
+      "notes": "Why Code: combines all rows into one email with a subject and an HTML table, and flags an empty sheet.",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        448,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "// Skip rows that are completely blank, and n8n's own row_number column\nconst isFilled = v => v !== null && v !== undefined && String(v).trim() !== '';\nconst rows = $input.all()\n  .map(item => {\n    const { row_number, ...row } = item.json;\n    return row;\n  })\n  .filter(row => Object.values(row).some(isFilled));\n\n// Empty sheet: the IF node sees hasData = false and no email is sent\nif (rows.length === 0) {\n  return [{ json: { hasData: false, rowCount: 0 } }];\n}\n\n// Make cell text safe to show inside an HTML email\nconst clean = v => isFilled(v)\n  ? String(v).trim().replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\"/g, '&quot;')\n  : '-';\n\nconst columns = [...new Set(rows.flatMap(row => Object.keys(row)))];\nconst cell = 'padding:8px 12px;border:1px solid #d0d7de;text-align:left;';\n\nconst header = columns.map(c => `<th style=\"${cell}background:#f0f4f8;\">${clean(c)}</th>`).join('');\nconst body = rows\n  .map(row => `<tr>${columns.map(c => `<td style=\"${cell}\">${clean(row[c])}</td>`).join('')}</tr>`)\n  .join('');\n\nconst total = `${rows.length} ${rows.length === 1 ? 'record' : 'records'}`;\n\nreturn [{\n  json: {\n    hasData: true,\n    rowCount: rows.length,\n    subject: `Data Summary from Google Sheet (${total})`,\n    message: `<div style=\"font-family:Arial,sans-serif;font-size:14px;color:#1f2328;\">\n<p>Hi,</p>\n<p>Here is the latest data from the sheet (${total}):</p>\n<table style=\"border-collapse:collapse;\"><thead><tr>${header}</tr></thead><tbody>${body}</tbody></table>\n<p>Regards,<br>Your Automation Bot</p>\n</div>`\n  }\n}];"
+      }
+    },
+    {
+      "id": "c3d1a001-0000-4000-8000-000000000004",
+      "name": "Sheet Has Data?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        672,
+        0
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-data",
+              "leftValue": "={{ $json.hasData }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "c3d1a001-0000-4000-8000-000000000005",
+      "name": "Send Email",
+      "type": "n8n-nodes-base.gmail",
+      "typeVersion": 2.2,
+      "position": [
+        896,
+        -112
+      ],
+      "parameters": {
+        "authentication": "oAuth2",
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "REPLACE_WITH_RECIPIENT_EMAIL",
+        "subject": "={{ $json.subject }}",
+        "emailType": "html",
+        "message": "={{ $json.message }}",
+        "options": {
+          "appendAttribution": false
+        }
+      }
+    },
+    {
+      "id": "c3d1a001-0000-4000-8000-000000000006",
+      "name": "Empty Sheet - No Email",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        896,
+        112
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [
+        [
+          {
+            "node": "Get Sheet Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Sheet Rows": {
+      "main": [
+        [
+          {
+            "node": "Build Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Email": {
+      "main": [
+        [
+          {
+            "node": "Sheet Has Data?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheet Has Data?": {
+      "main": [
+        [
+          {
+            "node": "Send Email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Empty Sheet - No Email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "active": false,
+  "pinData": {},
+  "tags": []
+}
